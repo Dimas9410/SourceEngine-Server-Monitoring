@@ -1,0 +1,10 @@
+services:
+  servermonitor:
+    build: /home/dimas/docker/servermonitoring
+    container_name: servermonitor
+    restart: unless-stopped
+    env_file: /home/dimas/docker/servermonitoring/.env
+    environment:
+      DATA_FILE: /app/data/data.json
+    volumes:
+      - /home/dimas/docker/servermonitoring:/app/data
