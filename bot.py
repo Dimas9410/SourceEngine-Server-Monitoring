@@ -1,14 +1,3 @@
-"""
-Discord bot that monitors multiple Source Engine servers (CS:S, CS:GO, ...).
-Each server is a card (stacked top to bottom in one message): server name,
-Server IP, players, map, status, the players online (name, kills, time on
-server as HH:MM:SS, latency) and a transparent player graph. The message is
-edited every UPDATE_INTERVAL seconds. Bots are not counted as players: any name
-listed in bot_names.txt (one name per line) is treated as a bot.
-
-Note: latency (ping) is NOT available through the public A2S query, so it needs
-RCON (RCON_PASSWORD_n). Without RCON the list still works, but ping shows "-".
-"""
 import asyncio
 import io
 import json
@@ -29,7 +18,7 @@ from discord.ext import tasks
 from dotenv import load_dotenv
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
-from matplotlib.ticker import MaxNLocator
+from matplotlib.ticker import FuncFormatter
 
 load_dotenv()
 
@@ -348,6 +337,32 @@ def footer_time() -> str:
 
 
 # ---------------------------------------------------------------- graph + cards
+def time_axis(ax, span: float) -> None:
+    """Detailed time axis: HH:MM labels on clock-aligned steps, small ticks in
+    between, and the date under the label at midnight. The step follows the span."""
+    # (label step, small tick step) in minutes, by time span in seconds
+    table = [(1200, (2, 1)), (3600, (10, 5)), (3 * 3600, (15, 5)), (6 * 3600, (30, 10)),
+             (12 * 3600, (60, 15)), (30 * 3600, (120, 60)), (3 * 86400, (360, 60)),
+             (8 * 86400, (720, 180))]
+    major, minor = next((m for limit, m in table if span <= limit), (1440, 360))
+
+    def locator(step: int):
+        if step < 60:
+            return mdates.MinuteLocator(byminute=range(0, 60, step), tz=TZ)
+        if step < 1440:
+            return mdates.HourLocator(byhour=range(0, 24, step // 60), tz=TZ)
+        return mdates.HourLocator(byhour=[0], tz=TZ)
+
+    def label(x, pos=None):
+        dt = mdates.num2date(x, TZ)
+        text = dt.strftime("%H:%M")
+        return text + "\n" + dt.strftime("%d %b") if dt.hour == 0 and dt.minute == 0 else text
+
+    ax.xaxis.set_major_locator(locator(major))
+    ax.xaxis.set_minor_locator(locator(minor))
+    ax.xaxis.set_major_formatter(FuncFormatter(label))
+
+
 def render_graph(st: dict) -> bytes:
     """Transparent PNG with only the player graph."""
     hist = st["history"]
@@ -357,16 +372,15 @@ def render_graph(st: dict) -> bytes:
     fig.patch.set_alpha(0)
     FigureCanvasAgg(fig)
 
-    ax = fig.add_axes([0.06, 0.10, 0.925, 0.80])
+    ax = fig.add_axes([0.06, 0.13, 0.925, 0.77])
     ax.patch.set_alpha(0)
     if len(hist) >= 2:
         xs = [datetime.fromtimestamp(h[0], TZ) for h in hist]
         ys = [h[1] for h in hist]
         ax.fill_between(xs, ys, color=ACCENT, alpha=0.25, step="post")
         ax.step(xs, ys, color=ACCENT, linewidth=2.6, where="post")
-        locator = mdates.AutoDateLocator(tz=TZ, maxticks=8)
-        ax.xaxis.set_major_locator(locator)
-        ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator, tz=TZ, show_offset=False))
+        ax.set_xlim(xs[0], xs[-1])
+        time_axis(ax, (xs[-1] - xs[0]).total_seconds())
     else:
         ax.text(0.5, 0.5, "Collecting data...", color=MUTED, ha="center",
                 va="center", transform=ax.transAxes, fontsize=15)
@@ -385,7 +399,11 @@ def render_graph(st: dict) -> bytes:
     ax.set_title(f"Players — last {HISTORY_HOURS} hours", color=MUTED,
                  fontsize=13, loc="left", pad=10)
     ax.grid(color=MUTED, alpha=0.2, linewidth=0.8)
-    ax.tick_params(colors=MUTED, labelsize=11)
+    ax.grid(which="minor", axis="x", color=MUTED, alpha=0.08, linewidth=0.6)
+    ax.tick_params(which="both", colors=MUTED)
+    ax.tick_params(axis="y", labelsize=11)
+    ax.tick_params(axis="x", which="major", labelsize=12, length=6, width=1.2)
+    ax.tick_params(axis="x", which="minor", length=3, width=0.8)
     for sp in ax.spines.values():
         sp.set_visible(False)
 
